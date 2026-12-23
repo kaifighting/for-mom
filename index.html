@@ -8,7 +8,8 @@ h1{font-size:24px;margin:0 0 12px}
 button,.btn{display:inline-block;font-size:18px;padding:12px 16px;margin:4px;border:0;border-radius:12px;background:#333;color:#fff}
 .main{display:block;width:100%;max-width:420px;margin:8px auto;background:#2e7d32;font-size:22px;padding:16px 0}
 button:disabled{opacity:.4}
-#view{max-width:100%;max-height:65vh;background:#222;touch-action:none;border-radius:8px}
+#edit{max-width:100%;max-height:60vh;background:#222;touch-action:none;border-radius:8px}
+#view{max-width:100%;max-height:45vh;background:#222;border-radius:8px}
 select,input[type=number],input[type=text]{font-size:18px;padding:10px;margin:4px;border-radius:10px;background:#333;color:#fff;border:0}
 select{width:100%;max-width:420px}input[type=number]{width:110px}
 #result{width:100%;max-width:600px;margin-top:8px}
@@ -26,19 +27,21 @@ input[type=file]{display:none}
 <option value="strip">橫長圖（每張 9:16 左右排）</option><option value="custom">自訂</option></select></label>
 <div id="custom" hidden>寬 <input id="cw" type="number" inputmode="numeric" value="1080"> 高 <input id="ch" type="number" inputmode="numeric" value="1920"></div>
 <label class="btn main">① 選照片（可一次多選）<input id="pick" type="file" accept="image/*" multiple></label>
-<p>② 點一格選取，拖曳移動，兩指縮放</p>
-<canvas id="view"></canvas>
+<p>② 在大區塊用手指滑動調整位置，兩指縮放</p>
+<canvas id="edit"></canvas>
 <div>
 <button id="left">◀ 跟前一格換</button><button id="right">跟後一格換 ▶</button><br>
-<button id="minus">縮小</button><button id="plus">放大</button>
+<button id="minus">縮小</button><button id="plus">放大</button><button id="auto">自動置中</button>
 <label class="btn">換這張<input id="one" type="file" accept="image/*"></label>
 </div>
+<p>整張預覽（點一格，上面就換成那張）</p>
+<canvas id="view"></canvas>
 <button id="make" class="main" disabled>③ 合併並儲存</button>
 <p id="msg" role="status"></p>
 <img id="result" alt="合併結果" hidden>
 <script>
 const $=id=>document.getElementById(id),MAX=9;
-const items=Array(MAX).fill(null),view=$('view');let sel=0,n=4,W=1080,H=1920,cells=[];
+const items=Array(MAX).fill(null),view=$('view'),edit=$('edit');let sel=0,n=4,W=1080,H=1920,cells=[];
 for(let i=2;i<=MAX;i++)$('count').add(new Option(i+' 張',i,i===4,i===4));
 
 // each number in counts is how many photos sit in that row
@@ -79,8 +82,9 @@ function rect(i,w,h){
   return [l,u,Math.round((x+cw)*w)-l,Math.round((y+ch)*h)-u];
 }
 // it.x, it.y are offsets as a fraction of the cell, so they survive layout and size changes
-function paint(ctx,i,w,h){
-  const [l,u,cw,ch]=rect(i,w,h),it=items[i];
+function paint(ctx,i,w,h){paintCell(ctx,i,...rect(i,w,h))}
+function paintCell(ctx,i,l,u,cw,ch){
+  const it=items[i];
   ctx.save();ctx.beginPath();ctx.rect(l,u,cw,ch);ctx.clip();
   if(it){const s=Math.max(cw/it.img.naturalWidth,ch/it.img.naturalHeight)*it.z,iw=it.img.naturalWidth*s,ih=it.img.naturalHeight*s;
     const mx=(iw-cw)/2/cw,my=(ih-ch)/2/ch;
@@ -96,6 +100,9 @@ function draw(){
   const ctx=view.getContext('2d');
   for(let i=0;i<n;i++)paint(ctx,i,w,h);
   const [l,u,cw,ch]=rect(sel,w,h);ctx.strokeStyle='#ffca28';ctx.lineWidth=8;ctx.strokeRect(l+4,u+4,cw-8,ch-8);
+  const [,,sw,sh]=rect(sel,W,H),q=900/Math.max(sw,sh),ew=Math.round(sw*q),eh=Math.round(sh*q);
+  if(edit.width!==ew||edit.height!==eh){edit.width=ew;edit.height=eh}
+  paintCell(edit.getContext('2d'),sel,0,0,ew,eh);
   $('make').disabled=items.slice(0,n).some(v=>!v);
   $('result').hidden=true;$('msg').textContent='';
 }
@@ -130,18 +137,20 @@ $('plus').onclick=()=>zoom(1.1);$('minus').onclick=()=>zoom(1/1.1);
 function move(d){const j=sel+d;if(j<0||j>=n)return;[items[sel],items[j]]=[items[j],items[sel]];sel=j;draw()}
 $('left').onclick=()=>move(-1);$('right').onclick=()=>move(1);
 
-const pts=new Map();
-view.onpointerdown=e=>{
+view.onclick=e=>{
   const b=view.getBoundingClientRect(),x=(e.clientX-b.left)*view.width/b.width,y=(e.clientY-b.top)*view.height/b.height;
-  if(!pts.size){for(let i=0;i<n;i++){const [l,u,cw,ch]=rect(i,view.width,view.height);if(x>=l&&x<l+cw&&y>=u&&y<u+ch)sel=i}draw()}
-  view.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);
+  for(let i=0;i<n;i++){const [l,u,cw,ch]=rect(i,view.width,view.height);if(x>=l&&x<l+cw&&y>=u&&y<u+ch)sel=i}
+  draw();
 };
-view.onpointerup=view.onpointercancel=e=>pts.delete(e.pointerId);
-view.onpointermove=e=>{
+$('auto').onclick=()=>{const it=items[sel];if(it){it.x=0;it.y=0;it.z=1;draw()}};
+
+const pts=new Map();
+edit.onpointerdown=e=>{edit.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY])};
+edit.onpointerup=edit.onpointercancel=e=>pts.delete(e.pointerId);
+edit.onpointermove=e=>{
   const old=pts.get(e.pointerId),it=items[sel];if(!old||!it)return;
   const now=[e.clientX,e.clientY];
-  if(pts.size===1){const b=view.getBoundingClientRect(),[,,cw,ch]=rect(sel,b.width,b.height);
-    it.x+=(now[0]-old[0])/cw;it.y+=(now[1]-old[1])/ch;pts.set(e.pointerId,now);draw();}
+  if(pts.size===1){it.x+=(now[0]-old[0])/edit.clientWidth;it.y+=(now[1]-old[1])/edit.clientHeight;pts.set(e.pointerId,now);draw();}
   else{const other=[...pts].find(p=>p[0]!==e.pointerId)[1];
     const a=Math.hypot(old[0]-other[0],old[1]-other[1]),b=Math.hypot(now[0]-other[0],now[1]-other[1]);
     pts.set(e.pointerId,now);if(a>0)zoom(b/a);}
