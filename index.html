@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>四圖合併</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#111;color:#fff;text-align:center;padding:16px;font-size:18px}
+h1{font-size:24px;margin:0 0 12px}
+button,.btn{display:inline-block;font-size:18px;padding:12px 16px;margin:4px;border:0;border-radius:12px;background:#333;color:#fff}
+.main{display:block;width:100%;max-width:420px;margin:8px auto;background:#2e7d32;font-size:22px;padding:16px 0}
+button:disabled{opacity:.4}
+#slots{display:flex;gap:4px;max-width:420px;margin:8px auto}
+#slots canvas{width:25%;min-width:0;aspect-ratio:9/16;background:#222;border:3px solid transparent;border-radius:6px}
+#slots canvas.on{border-color:#ffca28}
+#edit{width:min(70vw,300px);aspect-ratio:9/16;background:#222;touch-action:none;border-radius:8px}
+#result{width:100%;max-width:600px;margin-top:8px}
+input[type=file]{display:none}
+[hidden]{display:none!important}
+</style></head><body>
+<h1>四圖左右合併</h1>
+<label class="btn main">① 選 4 張照片<input id="pick" type="file" accept="image/*" multiple></label>
+<div id="slots"></div>
+<p>② 點上面任一格，在下面用手指拖曳；兩指可縮放</p>
+<canvas id="edit" width="540" height="960"></canvas>
+<div>
+<button id="left">◀ 往左移</button><button id="right">往右移 ▶</button><br>
+<button id="minus">縮小</button><button id="plus">放大</button>
+<label class="btn">換這張<input id="one" type="file" accept="image/*"></label>
+</div>
+<button id="make" class="main" disabled>③ 合併並儲存</button>
+<p id="msg" role="status"></p>
+<img id="result" alt="合併結果" hidden>
+<script>
+const W=1080,H=1920,$=id=>document.getElementById(id);
+const items=[null,null,null,null];let sel=0;
+const slots=items.map((_,i)=>{const c=document.createElement('canvas');c.width=135;c.height=240;c.onclick=()=>{sel=i;draw()};$('slots').appendChild(c);return c});
+
+function clamp(it){
+  const s=Math.max(W/it.img.naturalWidth,H/it.img.naturalHeight)*it.z;
+  const mx=(it.img.naturalWidth*s-W)/2,my=(it.img.naturalHeight*s-H)/2;
+  it.x=Math.max(-mx,Math.min(mx,it.x));it.y=Math.max(-my,Math.min(my,it.y));
+  return s;
+}
+function paint(ctx,it,ox,w,h){
+  ctx.save();ctx.beginPath();ctx.rect(ox,0,w,h);ctx.clip();
+  if(it){const s=clamp(it),k=w/W,iw=it.img.naturalWidth*s,ih=it.img.naturalHeight*s;
+    ctx.drawImage(it.img,ox+((W-iw)/2+it.x)*k,((H-ih)/2+it.y)*k,iw*k,ih*k);}
+  else{ctx.fillStyle='#222';ctx.fillRect(ox,0,w,h);}
+  ctx.restore();
+}
+function draw(){
+  slots.forEach((c,i)=>{paint(c.getContext('2d'),items[i],0,c.width,c.height);c.classList.toggle('on',i===sel)});
+  paint($('edit').getContext('2d'),items[sel],0,540,960);
+  $('make').disabled=items.some(v=>!v);
+  $('result').hidden=true;$('msg').textContent='';
+}
+function load(file){return new Promise((ok,no)=>{const img=new Image();img.onload=()=>ok({img,x:0,y:0,z:1});img.onerror=no;img.src=URL.createObjectURL(file)})}
+async function add(files,start){
+  let failed=false,i=start;
+  for(const f of files){if(i>3)break;try{items[i]=await load(f);i++}catch(e){failed=true}}
+  draw();
+  if(failed)$('msg').textContent='有照片打不開，請換 JPG 或 PNG';
+  else if(files.length>4)$('msg').textContent='只取前 4 張';
+}
+$('pick').onchange=e=>{const f=[...e.target.files];e.target.value='';if(!f.length)return;
+  let start=items.findIndex(v=>!v);if(start<0||f.length>=4)start=0;sel=start;add(f,start)};
+$('one').onchange=e=>{const f=[...e.target.files];e.target.value='';if(f.length)add(f,sel)};
+function zoom(k){const it=items[sel];if(!it)return;it.z=Math.max(1,Math.min(5,it.z*k));draw()}
+$('plus').onclick=()=>zoom(1.1);$('minus').onclick=()=>zoom(1/1.1);
+function move(d){const j=sel+d;if(j<0||j>3)return;[items[sel],items[j]]=[items[j],items[sel]];sel=j;draw()}
+$('left').onclick=()=>move(-1);$('right').onclick=()=>move(1);
+
+const pts=new Map(),ed=$('edit');
+ed.onpointerdown=e=>{ed.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY])};
+ed.onpointerup=ed.onpointercancel=e=>pts.delete(e.pointerId);
+ed.onpointermove=e=>{
+  const old=pts.get(e.pointerId),it=items[sel];if(!old||!it)return;
+  const now=[e.clientX,e.clientY],k=W/ed.clientWidth;
+  if(pts.size===1){it.x+=(now[0]-old[0])*k;it.y+=(now[1]-old[1])*k;pts.set(e.pointerId,now);draw();}
+  else{const other=[...pts].find(p=>p[0]!==e.pointerId)[1];
+    const a=Math.hypot(old[0]-other[0],old[1]-other[1]),b=Math.hypot(now[0]-other[0],now[1]-other[1]);
+    pts.set(e.pointerId,now);if(a>0)zoom(b/a);}
+};
+$('make').onclick=()=>{
+  const c=document.createElement('canvas');c.width=W*4;c.height=H;
+  const ctx=c.getContext('2d');items.forEach((it,i)=>paint(ctx,it,i*W,W,H));
+  c.toBlob(b=>{
+    if(!b){$('msg').textContent='合併失敗，請關掉其他 app 再試一次';return}
+    const url=URL.createObjectURL(b),img=$('result');img.src=url;img.hidden=false;
+    const a=document.createElement('a');a.href=url;a.download='四圖合併_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove();
+    $('msg').textContent='完成！請到「下載」查看；沒看到就長按下面的圖片儲存';
+    img.scrollIntoView({behavior:'smooth'});
+  },'image/jpeg',0.92);
+};
+draw();
+</script></body></html>
