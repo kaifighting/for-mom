@@ -8,21 +8,28 @@ h1{font-size:24px;margin:0 0 12px}
 button,.btn{display:inline-block;font-size:18px;padding:12px 16px;margin:4px;border:0;border-radius:12px;background:#333;color:#fff}
 .main{display:block;width:100%;max-width:420px;margin:8px auto;background:#2e7d32;font-size:22px;padding:16px 0}
 button:disabled{opacity:.4}
-#slots{display:flex;gap:4px;max-width:420px;margin:8px auto}
-#slots canvas{width:25%;min-width:0;aspect-ratio:9/16;background:#222;border:3px solid transparent;border-radius:6px}
-#slots canvas.on{border-color:#ffca28}
-#edit{width:min(70vw,300px);aspect-ratio:9/16;background:#222;touch-action:none;border-radius:8px}
+#view{max-width:100%;max-height:65vh;background:#222;touch-action:none;border-radius:8px}
+select,input[type=number]{font-size:18px;padding:10px;margin:4px;border-radius:10px;background:#333;color:#fff;border:0}
+select{width:100%;max-width:420px}input[type=number]{width:110px}
 #result{width:100%;max-width:600px;margin-top:8px}
 input[type=file]{display:none}
 [hidden]{display:none!important}
 </style></head><body>
-<h1>四圖左右合併</h1>
+<h1>四圖合併</h1>
+<label>版型<br><select id="layout">
+<option value="grid">上 2 下 2</option><option value="row">左右 4 張</option><option value="col">上下 4 張</option>
+<option value="top">上 1 大、下 3 小</option><option value="side">左 1 大、右 3 小</option></select></label><br>
+<label>尺寸<br><select id="size">
+<option value="1080x1920">限時動態／手機背景 9:16</option>
+<option value="1702x630">FB 封面 851:315</option>
+<option value="1080x1350">貼文直式 4:5</option><option value="1080x1440">直式 3:4</option><option value="1080x1080">正方形 1:1</option>
+<option value="4320x1920">橫長圖（左右 4 張各 9:16）</option><option value="custom">自訂</option></select></label>
+<div id="custom" hidden>寬 <input id="cw" type="number" inputmode="numeric" value="1080"> 高 <input id="ch" type="number" inputmode="numeric" value="1920"></div>
 <label class="btn main">① 選 4 張照片<input id="pick" type="file" accept="image/*" multiple></label>
-<div id="slots"></div>
-<p>② 點上面任一格，在下面用手指拖曳；兩指可縮放</p>
-<canvas id="edit" width="540" height="960"></canvas>
+<p>② 點一格選取，拖曳移動，兩指縮放</p>
+<canvas id="view"></canvas>
 <div>
-<button id="left">◀ 往左移</button><button id="right">往右移 ▶</button><br>
+<button id="left">◀ 跟前一格換</button><button id="right">跟後一格換 ▶</button><br>
 <button id="minus">縮小</button><button id="plus">放大</button>
 <label class="btn">換這張<input id="one" type="file" accept="image/*"></label>
 </div>
@@ -30,29 +37,50 @@ input[type=file]{display:none}
 <p id="msg" role="status"></p>
 <img id="result" alt="合併結果" hidden>
 <script>
-const W=1080,H=1920,$=id=>document.getElementById(id);
-const items=[null,null,null,null];let sel=0;
-const slots=items.map((_,i)=>{const c=document.createElement('canvas');c.width=135;c.height=240;c.onclick=()=>{sel=i;draw()};$('slots').appendChild(c);return c});
+const $=id=>document.getElementById(id),t=1/3;
+const LAYOUTS={
+grid:[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]],
+row:[0,1,2,3].map(i=>[i/4,0,.25,1]),
+col:[0,1,2,3].map(i=>[0,i/4,1,.25]),
+top:[[0,0,1,2*t],[0,2*t,t,t],[t,2*t,t,t],[2*t,2*t,t,t]],
+side:[[0,0,2*t,1],[2*t,0,t,t],[2*t,t,t,t],[2*t,2*t,t,t]]};
+const items=[null,null,null,null],view=$('view');let sel=0,W=1080,H=1920;
 
-function clamp(it){
-  const s=Math.max(W/it.img.naturalWidth,H/it.img.naturalHeight)*it.z;
-  const mx=(it.img.naturalWidth*s-W)/2,my=(it.img.naturalHeight*s-H)/2;
-  it.x=Math.max(-mx,Math.min(mx,it.x));it.y=Math.max(-my,Math.min(my,it.y));
-  return s;
+function rect(i,w,h){
+  const [x,y,cw,ch]=LAYOUTS[$('layout').value][i];
+  const l=Math.round(x*w),u=Math.round(y*h);
+  return [l,u,Math.round((x+cw)*w)-l,Math.round((y+ch)*h)-u];
 }
-function paint(ctx,it,ox,w,h){
-  ctx.save();ctx.beginPath();ctx.rect(ox,0,w,h);ctx.clip();
-  if(it){const s=clamp(it),k=w/W,iw=it.img.naturalWidth*s,ih=it.img.naturalHeight*s;
-    ctx.drawImage(it.img,ox+((W-iw)/2+it.x)*k,((H-ih)/2+it.y)*k,iw*k,ih*k);}
-  else{ctx.fillStyle='#222';ctx.fillRect(ox,0,w,h);}
+// it.x, it.y are offsets as a fraction of the cell, so they survive layout and size changes
+function paint(ctx,i,w,h){
+  const [l,u,cw,ch]=rect(i,w,h),it=items[i];
+  ctx.save();ctx.beginPath();ctx.rect(l,u,cw,ch);ctx.clip();
+  if(it){const s=Math.max(cw/it.img.naturalWidth,ch/it.img.naturalHeight)*it.z,iw=it.img.naturalWidth*s,ih=it.img.naturalHeight*s;
+    const mx=(iw-cw)/2/cw,my=(ih-ch)/2/ch;
+    it.x=Math.max(-mx,Math.min(mx,it.x));it.y=Math.max(-my,Math.min(my,it.y));
+    ctx.drawImage(it.img,l+(cw-iw)/2+it.x*cw,u+(ch-ih)/2+it.y*ch,iw,ih);}
+  else{ctx.fillStyle=i%2?'#2a2a2a':'#383838';ctx.fillRect(l,u,cw,ch);
+    ctx.fillStyle='#999';ctx.font=Math.min(cw,ch)/4+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(i+1,l+cw/2,u+ch/2);}
   ctx.restore();
 }
 function draw(){
-  slots.forEach((c,i)=>{paint(c.getContext('2d'),items[i],0,c.width,c.height);c.classList.toggle('on',i===sel)});
-  paint($('edit').getContext('2d'),items[sel],0,540,960);
+  const k=900/Math.max(W,H),w=Math.round(W*k),h=Math.round(H*k);
+  if(view.width!==w||view.height!==h){view.width=w;view.height=h}
+  const ctx=view.getContext('2d');
+  for(let i=0;i<4;i++)paint(ctx,i,w,h);
+  const [l,u,cw,ch]=rect(sel,w,h);ctx.strokeStyle='#ffca28';ctx.lineWidth=8;ctx.strokeRect(l+4,u+4,cw-8,ch-8);
   $('make').disabled=items.some(v=>!v);
   $('result').hidden=true;$('msg').textContent='';
 }
+function resize(){
+  const v=$('size').value;$('custom').hidden=v!=='custom';
+  const clip=n=>Math.max(100,Math.min(4320,Math.round(+n)||1080));
+  [W,H]=v==='custom'?[clip($('cw').value),clip($('ch').value)]:v.split('x').map(Number);
+  draw();
+}
+$('size').onchange=$('cw').onchange=$('ch').onchange=resize;
+$('layout').onchange=()=>{if($('size').value==='4320x1920'&&$('layout').value!=='row'){$('size').value='1080x1920'}resize()};
+
 function load(file){return new Promise((ok,no)=>{const img=new Image();img.onload=()=>ok({img,x:0,y:0,z:1});img.onerror=no;img.src=URL.createObjectURL(file)})}
 async function add(files,start){
   let failed=false,i=start;
@@ -69,20 +97,25 @@ $('plus').onclick=()=>zoom(1.1);$('minus').onclick=()=>zoom(1/1.1);
 function move(d){const j=sel+d;if(j<0||j>3)return;[items[sel],items[j]]=[items[j],items[sel]];sel=j;draw()}
 $('left').onclick=()=>move(-1);$('right').onclick=()=>move(1);
 
-const pts=new Map(),ed=$('edit');
-ed.onpointerdown=e=>{ed.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY])};
-ed.onpointerup=ed.onpointercancel=e=>pts.delete(e.pointerId);
-ed.onpointermove=e=>{
+const pts=new Map();
+view.onpointerdown=e=>{
+  const b=view.getBoundingClientRect(),x=(e.clientX-b.left)*view.width/b.width,y=(e.clientY-b.top)*view.height/b.height;
+  if(!pts.size){for(let i=0;i<4;i++){const [l,u,cw,ch]=rect(i,view.width,view.height);if(x>=l&&x<l+cw&&y>=u&&y<u+ch)sel=i}draw()}
+  view.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);
+};
+view.onpointerup=view.onpointercancel=e=>pts.delete(e.pointerId);
+view.onpointermove=e=>{
   const old=pts.get(e.pointerId),it=items[sel];if(!old||!it)return;
-  const now=[e.clientX,e.clientY],k=W/ed.clientWidth;
-  if(pts.size===1){it.x+=(now[0]-old[0])*k;it.y+=(now[1]-old[1])*k;pts.set(e.pointerId,now);draw();}
+  const now=[e.clientX,e.clientY];
+  if(pts.size===1){const b=view.getBoundingClientRect(),[,,cw,ch]=rect(sel,b.width,b.height);
+    it.x+=(now[0]-old[0])/cw;it.y+=(now[1]-old[1])/ch;pts.set(e.pointerId,now);draw();}
   else{const other=[...pts].find(p=>p[0]!==e.pointerId)[1];
     const a=Math.hypot(old[0]-other[0],old[1]-other[1]),b=Math.hypot(now[0]-other[0],now[1]-other[1]);
     pts.set(e.pointerId,now);if(a>0)zoom(b/a);}
 };
 $('make').onclick=()=>{
-  const c=document.createElement('canvas');c.width=W*4;c.height=H;
-  const ctx=c.getContext('2d');items.forEach((it,i)=>paint(ctx,it,i*W,W,H));
+  const c=document.createElement('canvas');c.width=W;c.height=H;
+  const ctx=c.getContext('2d');for(let i=0;i<4;i++)paint(ctx,i,W,H);
   c.toBlob(b=>{
     if(!b){$('msg').textContent='合併失敗，請關掉其他 app 再試一次';return}
     const url=URL.createObjectURL(b),img=$('result');img.src=url;img.hidden=false;
@@ -91,5 +124,5 @@ $('make').onclick=()=>{
     img.scrollIntoView({behavior:'smooth'});
   },'image/jpeg',0.92);
 };
-draw();
+resize();
 </script></body></html>
