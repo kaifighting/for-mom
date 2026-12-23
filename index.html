@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>四圖合併</title>
+<title>多圖合併</title>
 <style>
 body{margin:0;font-family:system-ui,sans-serif;background:#111;color:#fff;text-align:center;padding:16px;font-size:18px}
 h1{font-size:24px;margin:0 0 12px}
@@ -9,23 +9,23 @@ button,.btn{display:inline-block;font-size:18px;padding:12px 16px;margin:4px;bor
 .main{display:block;width:100%;max-width:420px;margin:8px auto;background:#2e7d32;font-size:22px;padding:16px 0}
 button:disabled{opacity:.4}
 #view{max-width:100%;max-height:65vh;background:#222;touch-action:none;border-radius:8px}
-select,input[type=number]{font-size:18px;padding:10px;margin:4px;border-radius:10px;background:#333;color:#fff;border:0}
+select,input[type=number],input[type=text]{font-size:18px;padding:10px;margin:4px;border-radius:10px;background:#333;color:#fff;border:0}
 select{width:100%;max-width:420px}input[type=number]{width:110px}
 #result{width:100%;max-width:600px;margin-top:8px}
 input[type=file]{display:none}
 [hidden]{display:none!important}
 </style></head><body>
-<h1>四圖合併</h1>
-<label>版型<br><select id="layout">
-<option value="grid">上 2 下 2</option><option value="row">左右 4 張</option><option value="col">上下 4 張</option>
-<option value="top">上 1 大、下 3 小</option><option value="side">左 1 大、右 3 小</option></select></label><br>
+<h1>多圖合併</h1>
+<label>張數<br><select id="count"></select></label><br>
+<label>版型<br><select id="layout"></select></label><br>
+<div id="rowsbox" hidden>每列幾張（由上到下）<br><input id="rows" type="text" inputmode="text" value="2,2"></div>
 <label>尺寸<br><select id="size">
 <option value="1080x1920">限時動態／手機背景 9:16</option>
 <option value="1702x630">FB 封面 851:315</option>
 <option value="1080x1350">貼文直式 4:5</option><option value="1080x1440">直式 3:4</option><option value="1080x1080">正方形 1:1</option>
-<option value="4320x1920">橫長圖（左右 4 張各 9:16）</option><option value="custom">自訂</option></select></label>
+<option value="strip">橫長圖（每張 9:16 左右排）</option><option value="custom">自訂</option></select></label>
 <div id="custom" hidden>寬 <input id="cw" type="number" inputmode="numeric" value="1080"> 高 <input id="ch" type="number" inputmode="numeric" value="1920"></div>
-<label class="btn main">① 選 4 張照片<input id="pick" type="file" accept="image/*" multiple></label>
+<label class="btn main">① 選照片（可一次多選）<input id="pick" type="file" accept="image/*" multiple></label>
 <p>② 點一格選取，拖曳移動，兩指縮放</p>
 <canvas id="view"></canvas>
 <div>
@@ -37,17 +37,44 @@ input[type=file]{display:none}
 <p id="msg" role="status"></p>
 <img id="result" alt="合併結果" hidden>
 <script>
-const $=id=>document.getElementById(id),t=1/3;
-const LAYOUTS={
-grid:[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]],
-row:[0,1,2,3].map(i=>[i/4,0,.25,1]),
-col:[0,1,2,3].map(i=>[0,i/4,1,.25]),
-top:[[0,0,1,2*t],[0,2*t,t,t],[t,2*t,t,t],[2*t,2*t,t,t]],
-side:[[0,0,2*t,1],[2*t,0,t,t],[2*t,t,t,t],[2*t,2*t,t,t]]};
-const items=[null,null,null,null],view=$('view');let sel=0,W=1080,H=1920;
+const $=id=>document.getElementById(id),MAX=9;
+const items=Array(MAX).fill(null),view=$('view');let sel=0,n=4,W=1080,H=1920,cells=[];
+for(let i=2;i<=MAX;i++)$('count').add(new Option(i+' 張',i,i===4,i===4));
+
+// each number in counts is how many photos sit in that row
+function byRows(counts){
+  return counts.flatMap((c,r)=>Array.from({length:c},(_,i)=>[i/c,r/counts.length,1/c,1/counts.length]));
+}
+const chunk=cols=>Array.from({length:Math.ceil(n/cols)},(_,r)=>Math.min(cols,n-r*cols));
+function setLayouts(){
+  const sl=$('layout'),old=sl.value;sl.length=0;
+  if(n>2)sl.add(new Option('每列 2 張','g2'));
+  if(n>3)sl.add(new Option('每列 3 張','g3'));
+  sl.add(new Option('全部左右排','row'));sl.add(new Option('全部上下排','col'));
+  if(n>2){sl.add(new Option('上 1 大、其餘在下','top'));sl.add(new Option('左 1 大、其餘在右','side'));}
+  sl.add(new Option('自己排（每列幾張）','custom'));
+  if([...sl.options].some(o=>o.value===old))sl.value=old;
+}
+function setCells(){
+  const v=$('layout').value,m=n-1,t=1/3;
+  $('rowsbox').hidden=v!=='custom';
+  if(v==='g2'||v==='g3')cells=byRows(chunk(+v[1]));
+  else if(v==='row')cells=byRows([n]);
+  else if(v==='col')cells=byRows(Array(n).fill(1));
+  else if(v==='side')cells=[[0,0,2*t,1],...Array.from({length:m},(_,i)=>[2*t,i/m,t,1/m])];
+  else if(v==='top'){const low=m>4?[Math.ceil(m/2),Math.floor(m/2)]:[m];
+    cells=[[0,0,1,2*t],...byRows(low).map(([x,y,w,h])=>[x,2*t+y*t,w,h*t])];}
+  else{
+    let rows=($('rows').value.match(/\d+/g)||[]).map(Number).filter(c=>c>0);
+    const ok=rows.reduce((a,c)=>a+c,0)===n;
+    if(!ok)rows=chunk(2);
+    cells=byRows(rows);return ok;
+  }
+  return true;
+}
 
 function rect(i,w,h){
-  const [x,y,cw,ch]=LAYOUTS[$('layout').value][i];
+  const [x,y,cw,ch]=cells[i];
   const l=Math.round(x*w),u=Math.round(y*h);
   return [l,u,Math.round((x+cw)*w)-l,Math.round((y+ch)*h)-u];
 }
@@ -67,40 +94,46 @@ function draw(){
   const k=900/Math.max(W,H),w=Math.round(W*k),h=Math.round(H*k);
   if(view.width!==w||view.height!==h){view.width=w;view.height=h}
   const ctx=view.getContext('2d');
-  for(let i=0;i<4;i++)paint(ctx,i,w,h);
+  for(let i=0;i<n;i++)paint(ctx,i,w,h);
   const [l,u,cw,ch]=rect(sel,w,h);ctx.strokeStyle='#ffca28';ctx.lineWidth=8;ctx.strokeRect(l+4,u+4,cw-8,ch-8);
-  $('make').disabled=items.some(v=>!v);
+  $('make').disabled=items.slice(0,n).some(v=>!v);
   $('result').hidden=true;$('msg').textContent='';
 }
 function resize(){
   const v=$('size').value;$('custom').hidden=v!=='custom';
-  const clip=n=>Math.max(100,Math.min(4320,Math.round(+n)||1080));
-  [W,H]=v==='custom'?[clip($('cw').value),clip($('ch').value)]:v.split('x').map(Number);
-  draw();
+  const clip=x=>Math.max(100,Math.min(4320,Math.round(+x)||1080));
+  [W,H]=v==='custom'?[clip($('cw').value),clip($('ch').value)]:v==='strip'?[1080*n,1920]:v.split('x').map(Number);
+  if(sel>=n)sel=0;
+  const ok=setCells();draw();
+  if(!ok)$('msg').textContent='每列張數加起來要等於 '+n+'，例如 '+chunk(2).join(',');
 }
-$('size').onchange=$('cw').onchange=$('ch').onchange=resize;
-$('layout').onchange=()=>{if($('size').value==='4320x1920'&&$('layout').value!=='row'){$('size').value='1080x1920'}resize()};
+function setCount(k){n=k;$('count').value=k;$('rows').value=chunk(2).join(',');setLayouts();resize()}
+$('size').onchange=$('cw').onchange=$('ch').onchange=$('rows').onchange=resize;
+$('count').onchange=()=>setCount(+$('count').value);
+$('layout').onchange=()=>{if($('size').value==='strip'&&$('layout').value!=='row')$('size').value='1080x1920';resize()};
 
 function load(file){return new Promise((ok,no)=>{const img=new Image();img.onload=()=>ok({img,x:0,y:0,z:1});img.onerror=no;img.src=URL.createObjectURL(file)})}
 async function add(files,start){
   let failed=false,i=start;
-  for(const f of files){if(i>3)break;try{items[i]=await load(f);i++}catch(e){failed=true}}
+  for(const f of files){if(i>=n)break;try{items[i]=await load(f);i++}catch(e){failed=true}}
   draw();
   if(failed)$('msg').textContent='有照片打不開，請換 JPG 或 PNG';
-  else if(files.length>4)$('msg').textContent='只取前 4 張';
+  else if(files.length>MAX)$('msg').textContent='最多 9 張，只取前 9 張';
 }
 $('pick').onchange=e=>{const f=[...e.target.files];e.target.value='';if(!f.length)return;
-  let start=items.findIndex(v=>!v);if(start<0||f.length>=4)start=0;sel=start;add(f,start)};
+  // picking several at once starts over and sets the count to match
+  if(f.length>1){items.fill(null);sel=0;setCount(Math.min(f.length,MAX));add(f,0);return}
+  let start=items.slice(0,n).findIndex(v=>!v);if(start<0)start=sel;sel=start;add(f,start)};
 $('one').onchange=e=>{const f=[...e.target.files];e.target.value='';if(f.length)add(f,sel)};
 function zoom(k){const it=items[sel];if(!it)return;it.z=Math.max(1,Math.min(5,it.z*k));draw()}
 $('plus').onclick=()=>zoom(1.1);$('minus').onclick=()=>zoom(1/1.1);
-function move(d){const j=sel+d;if(j<0||j>3)return;[items[sel],items[j]]=[items[j],items[sel]];sel=j;draw()}
+function move(d){const j=sel+d;if(j<0||j>=n)return;[items[sel],items[j]]=[items[j],items[sel]];sel=j;draw()}
 $('left').onclick=()=>move(-1);$('right').onclick=()=>move(1);
 
 const pts=new Map();
 view.onpointerdown=e=>{
   const b=view.getBoundingClientRect(),x=(e.clientX-b.left)*view.width/b.width,y=(e.clientY-b.top)*view.height/b.height;
-  if(!pts.size){for(let i=0;i<4;i++){const [l,u,cw,ch]=rect(i,view.width,view.height);if(x>=l&&x<l+cw&&y>=u&&y<u+ch)sel=i}draw()}
+  if(!pts.size){for(let i=0;i<n;i++){const [l,u,cw,ch]=rect(i,view.width,view.height);if(x>=l&&x<l+cw&&y>=u&&y<u+ch)sel=i}draw()}
   view.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);
 };
 view.onpointerup=view.onpointercancel=e=>pts.delete(e.pointerId);
@@ -115,14 +148,14 @@ view.onpointermove=e=>{
 };
 $('make').onclick=()=>{
   const c=document.createElement('canvas');c.width=W;c.height=H;
-  const ctx=c.getContext('2d');for(let i=0;i<4;i++)paint(ctx,i,W,H);
+  const ctx=c.getContext('2d');for(let i=0;i<n;i++)paint(ctx,i,W,H);
   c.toBlob(b=>{
     if(!b){$('msg').textContent='合併失敗，請關掉其他 app 再試一次';return}
     const url=URL.createObjectURL(b),img=$('result');img.src=url;img.hidden=false;
-    const a=document.createElement('a');a.href=url;a.download='四圖合併_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove();
+    const a=document.createElement('a');a.href=url;a.download='多圖合併_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove();
     $('msg').textContent='完成！請到「下載」查看；沒看到就長按下面的圖片儲存';
     img.scrollIntoView({behavior:'smooth'});
   },'image/jpeg',0.92);
 };
-resize();
+setCount(4);
 </script></body></html>
